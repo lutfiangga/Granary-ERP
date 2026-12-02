@@ -153,6 +153,7 @@ on the host proxies the frontend and the API (see [Deployment](docs/DEPLOYMENT.m
 | `db`, `redis` | PostgreSQL + pgvector, Redis | none |
 | `storage` | Object storage (SeaweedFS, S3 API) | 127.0.0.1:9000 |
 | `pdf`, `face`, `research`, `searxng`, `stt` | Sidecars | none |
+| `whatsapp` | WhatsApp Web bridge, several numbers (built locally) | none |
 | `signal` | WebRTC signalling | 127.0.0.1:3003 |
 | `coturn` | TURN/STUN for video calls | host network |
 
@@ -204,8 +205,8 @@ Settings → Nary & AI, with a cheap model first, a monthly budget cap and keys 
 in with a personal access token (Settings → Integrations & access → MCP access) or a browser login, acts as that
 person with their permissions, and is narrowed further by its level: read, propose or act.
 
-**WhatsApp.** Granary does not ship a WhatsApp Web bridge. The WhatsApp inbox and Nary's WhatsApp channel talk
-to an HTTP service at `WHATSAPP_SERVICE_URL`; without one they stay disconnected and the rest of Granary works.
+**WhatsApp.** The `whatsapp` service links WhatsApp numbers like WhatsApp Web (scan a QR in CRM → WhatsApp).
+It can hold several numbers; the inbox and Nary's WhatsApp channel use the one you pick as active.
 
 ---
 

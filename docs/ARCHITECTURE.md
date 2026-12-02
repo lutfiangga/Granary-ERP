@@ -43,9 +43,10 @@ Browser / phone         |  Nginx (on the host, apt package) |
 Nginx runs on the host, not in Docker. It listens on 80/443 and proxies to the containers, which publish their
 ports on `127.0.0.1` only.
 
-Granary does not ship a WhatsApp Web bridge. The backend talks to one at `WHATSAPP_SERVICE_URL` (default
-`http://whatsapp:3001`) when you provide it; without it, the WhatsApp inbox and Nary's WhatsApp channel stay
-disconnected.
+The `whatsapp` service (`services/whatsapp`, whatsapp-web.js) is the WhatsApp Web bridge the backend calls at
+`WHATSAPP_SERVICE_URL` (default `http://whatsapp:3001`). It holds several linked numbers; the backend works with
+the active one, and the bridge posts that number's messages and status back to `/api/v1/whatsapp/webhook` and
+`/event`.
 
 ---
 

@@ -170,11 +170,20 @@ Location permission is required in both modes.
 
 ## 8. WhatsApp
 
-Granary does not include a WhatsApp Web bridge. The WhatsApp inbox (CRM → WhatsApp), document sending over
-WhatsApp, and Nary's WhatsApp channel call an HTTP service at `WHATSAPP_SERVICE_URL` with the bearer token
-`WHATSAPP_SERVICE_TOKEN`, and receive its events on the backend's WhatsApp webhook. If you run such a service,
-pair it from **Settings → Email & WhatsApp → WhatsApp link**. Without one, these features show as disconnected
-and everything else works.
+The `whatsapp` service (`services/whatsapp`, whatsapp-web.js with Chromium) links WhatsApp numbers the way
+WhatsApp Web does. The backend calls it at `WHATSAPP_SERVICE_URL` with the bearer token `WHATSAPP_SERVICE_TOKEN`,
+and it posts messages and status back to the backend's WhatsApp webhook with the same token (it refuses to start
+without one). Compose builds it from source on the first `docker compose up`.
+
+It can hold several numbers (sessions); one is active. The WhatsApp inbox (CRM → WhatsApp), document sending,
+and Nary's WhatsApp channel all use the active number, and only its messages reach the CRM. Admins manage the
+numbers from the picker above the chat list in CRM → WhatsApp: add one by name (it becomes active and
+shows its QR; "Link with phone number instead" gives an 8-character code to type on the phone), pick which
+one is active, log one out (it
+leaves the phone's Linked devices and can be scanned again), or remove one (logs it out and forgets it). Logins are kept in the `whatsapp_session` volume, so restarts need no new scan.
+Only the active number runs a browser (about 500 MB); the others wait on standby and start when picked, so
+their messages reach the CRM only once they are active. A new number runs just until its QR is scanned.
+Labels need a WhatsApp Business account.
 
 ---
 
@@ -474,7 +483,7 @@ have no default: the backend does not start without them.
 | `SUPERADMIN_PASSWORD` | required | Its initial password |
 | `MINIO_SECRET_KEY` | required | The S3 storage (SeaweedFS in docker-compose; the names date from the earlier MinIO setup). Also `MINIO_ENDPOINT` (`storage:9000`), `MINIO_ACCESS_KEY` (`granary`), `MINIO_BUCKET_DOCUMENTS` (`granary-documents`), `MINIO_BUCKET_ASSETS` (`granary-assets`), `MINIO_BUCKET_PUBLIC` (`granary-public`, the only publicly readable bucket), `MINIO_USE_SSL` (`false`) |
 | `MINIO_PUBLIC_URL` | `http://localhost:9000` | Where browsers reach the storage; in production the `/minio` path on your domain |
-| `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `WHATSAPP_BUSINESS_NUMBER` | `http://whatsapp:3001`, empty, empty | A WhatsApp bridge you provide (section 8) |
+| `WHATSAPP_SERVICE_URL`, `WHATSAPP_SERVICE_TOKEN`, `WHATSAPP_BUSINESS_NUMBER` | `http://whatsapp:3001`, empty, empty | The `whatsapp` service (section 8) |
 | `PDF_SERVICE_URL`, `PDF_SERVICE_TOKEN` | `http://pdf:3002`, empty | `PDF_ASSET_HOSTS`: extra hosts the renderer may load images from |
 | `FACE_SERVICE_URL`, `FACE_SERVICE_TOKEN` | `http://face:3003`, empty | `FACE_MAX_CONCURRENT`: analyses run at once. The face service's own `HOST`: unset listens on all interfaces; `127.0.0.1` on bare metal |
 | `RESEARCH_SERVICE_URL`, `RESEARCH_SERVICE_TOKEN` | `http://research:3004`, empty | `SEARXNG_SECRET` is read by the searxng container |
@@ -501,8 +510,8 @@ boot.
 
 Used by Compose or the frontend only: `INTERNAL_API_URL` (the frontend server's route to the backend; keep
 `http://backend:8000`), `TURN_EXTERNAL_IP` (coturn), `SEARXNG_SECRET` (searxng), `STT_*` limits. The `.env.example`
-file comments each one. `WWEBJS_WEB_VERSION` and the other `WA_*` variables in `docker-compose.yml` only matter
-to a WhatsApp bridge, which Granary does not ship.
+file comments each one. `WWEBJS_WEB_VERSION` pins the WhatsApp Web
+build the `whatsapp` service loads (section 8).
 
 Business behaviour (rates, limits, schedules, time zone) is never set through `.env`; use the settings in
 section 17.

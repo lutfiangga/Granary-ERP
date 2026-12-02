@@ -107,10 +107,13 @@ rebuild it without them: `docker compose build frontend && docker compose up -d 
 
 ## WhatsApp shows "not connected"
 
-Granary does not ship a WhatsApp Web bridge. The WhatsApp inbox, sending documents over WhatsApp and Nary's
-WhatsApp channel need an HTTP service at `WHATSAPP_SERVICE_URL` with the token `WHATSAPP_SERVICE_TOKEN`.
-Without one, "not connected" is expected and the rest of Granary is unaffected. If you run your own bridge,
-check that the backend can reach it and that both sides use the same token.
+The inbox shows the active number (CRM → WhatsApp → QR button). Check, in order:
+
+- `docker compose ps whatsapp` is up, and `docker compose logs whatsapp` shows no Chromium or token error. The
+  service refuses to start without `WHATSAPP_SERVICE_TOKEN`.
+- The active number's status in the QR dialog: "Scan QR" means it was logged out from the phone; scan again.
+- "Generating QR code…" that never ends: the service is unreachable or still starting Chromium (up to a
+  minute on the first start).
 
 ---
 

@@ -69,6 +69,17 @@ pub fn router() -> Router<AppState> {
         .route(&at(PREFIX, "/webhook"), post(whatsapp_webhook))
         .route(&at(PREFIX, "/event"), post(whatsapp_event))
         .route(&at(PREFIX, "/status"), get(whatsapp_status))
+        .route(
+            &at(PREFIX, "/sessions"),
+            get(list_sessions).post(create_session),
+        )
+        .route(&at(PREFIX, "/sessions/{id}"), delete(delete_session))
+        .route(&at(PREFIX, "/pairing-code"), post(pairing_code))
+        .route(&at(PREFIX, "/sessions/{id}/logout"), post(logout_session))
+        .route(
+            &at(PREFIX, "/sessions/{id}/activate"),
+            post(activate_session),
+        )
         .route(&at(PREFIX, "/conversations"), get(list_conversations))
         .route(
             &at(PREFIX, "/conversations/{chat_id}"),
@@ -764,8 +775,141 @@ pub async fn whatsapp_status(CurrentUser(user): CurrentUser) -> ApiResult<Respon
         "name": get_null(&data, "name"),
         "is_connected": data.get("status") == Some(&json!("ready")),
         "qr_code": if _is_wa_admin(&user) { get_null(&data, "qr") } else { Value::Null },
+        "pairing_code": if _is_wa_admin(&user) { get_null(&data, "pairingCode") } else { Value::Null },
         "web_version": get_null(&data, "webVersion"),
     })))
+}
+
+// ─── Sessions (several linked numbers, one active) ──────────────────────────
+
+fn require_wa_admin(user: &AuthUser) -> ApiResult<()> {
+    if _is_wa_admin(user) {
+        Ok(())
+    } else {
+        Err(ApiError::http(403, "Only admins manage WhatsApp sessions"))
+    }
+}
+
+/// One session call to the service, its JSON answer passed through.
+async fn session_call(
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&Value>,
+) -> ApiResult<Response> {
+    let base = wa_base()?;
+    let resp = _wa_request(method, &format!("{base}{path}"), 60.0, &[], body).await?;
+    if resp.status != 200 {
+        return Err(_raise_wa_error(&resp));
+    }
+    Ok(resp::json(resp.json()?))
+}
+
+/// Switching or removing the active number: the cached chat lists and message pages belong to the old one.
+async fn clear_wa_caches() {
+    let Ok(mut r) = redis_conn().await else {
+        return;
+    };
+    for pattern in ["wa:messages:*", "wa:conversations:*"] {
+        let mut keys: Vec<String> = Vec::new();
+        if let Ok(mut it) = r.scan_match::<_, String>(pattern).await {
+            while let Some(k) = it.next_item().await {
+                keys.push(k);
+            }
+        }
+        if !keys.is_empty() {
+            let _: Result<i64, _> = r.del(keys).await;
+        }
+    }
+}
+
+/// `POST /pairing-code` `{"phone": "6281..."}`: link the active number by a code typed on the phone.
+pub async fn pairing_code(
+    CurrentUser(user): CurrentUser,
+    body: axum::body::Bytes,
+) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    let payload = request_dict(&body)?;
+    let phone = payload.get("phone").cloned().unwrap_or(Value::Null);
+    session_call(
+        reqwest::Method::POST,
+        "/pairing-code",
+        Some(&json!({"phone": phone})),
+    )
+    .await
+}
+
+/// `GET /sessions`: every linked number, its status and (while pairing) its QR.
+pub async fn list_sessions(CurrentUser(user): CurrentUser) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    session_call(reqwest::Method::GET, "/sessions", None).await
+}
+
+/// `POST /sessions` `{"id": "sales"}`: start pairing a new number.
+pub async fn create_session(
+    CurrentUser(user): CurrentUser,
+    body: axum::body::Bytes,
+) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    let payload = request_dict(&body)?;
+    let id = payload.get("id").cloned().unwrap_or(Value::Null);
+    session_call(reqwest::Method::POST, "/sessions", Some(&json!({"id": id}))).await
+}
+
+/// `POST /sessions/{id}/activate`: the inbox, sending and Nary now use this number.
+pub async fn activate_session(
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    let out = session_call(
+        reqwest::Method::POST,
+        &format!(
+            "/sessions/{}/activate",
+            form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+        ),
+        None,
+    )
+    .await?;
+    clear_wa_caches().await;
+    Ok(out)
+}
+
+/// `POST /sessions/{id}/logout`: unlink the number from WhatsApp; the session stays, ready for a new scan.
+pub async fn logout_session(
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    let out = session_call(
+        reqwest::Method::POST,
+        &format!(
+            "/sessions/{}/logout",
+            form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+        ),
+        None,
+    )
+    .await?;
+    clear_wa_caches().await;
+    Ok(out)
+}
+
+/// `DELETE /sessions/{id}`: log the number out and forget it.
+pub async fn delete_session(
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
+    require_wa_admin(&user)?;
+    let out = session_call(
+        reqwest::Method::DELETE,
+        &format!(
+            "/sessions/{}",
+            form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
+        ),
+        None,
+    )
+    .await?;
+    clear_wa_caches().await;
+    Ok(out)
 }
 
 // ─── Conversations ───────────────────────────────────────────────────────────

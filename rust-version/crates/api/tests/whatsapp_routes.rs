@@ -1653,3 +1653,114 @@ async fn test_an_excluded_staff_chat_heals_on_its_next_message_and_nary_answers(
     .unwrap();
     assert!(note >= 1);
 }
+
+#[tokio::test]
+async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
+    let app = the_app();
+    let _s = app.serial().await;
+    reset_wa().await;
+    let reader = inbox_reader().await;
+    assert_eq!(
+        app.get(&reader.token, &format!("{W}/sessions"))
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        app.post(
+            &reader.token,
+            &format!("{W}/sessions/sales/activate"),
+            json!({})
+        )
+        .await
+        .status,
+        403
+    );
+
+    let chat = uniq_chat("62811");
+    set_cache(
+        &chat,
+        50,
+        0,
+        json!({"messages": [], "has_more": false, "history_end": false}),
+    )
+    .await;
+    route(
+        "POST",
+        "/sessions/sales/activate",
+        ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "active": true})),
+    )
+    .await;
+    let admin = sysadmin().await;
+    let r = app
+        .post(
+            &admin.token,
+            &format!("{W}/sessions/sales/activate"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["active"], json!(true));
+    assert!(
+        cache_keys(&chat).await.is_empty(),
+        "the old number's pages are dropped"
+    );
+
+    assert_eq!(
+        app.post(
+            &reader.token,
+            &format!("{W}/sessions/sales/logout"),
+            json!({})
+        )
+        .await
+        .status,
+        403
+    );
+    route(
+        "POST",
+        "/sessions/sales/logout",
+        ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "number": null})),
+    )
+    .await;
+    let r = app
+        .post(
+            &admin.token,
+            &format!("{W}/sessions/sales/logout"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["number"], Value::Null);
+
+    assert_eq!(
+        app.post(
+            &reader.token,
+            &format!("{W}/pairing-code"),
+            json!({"phone": "62811"})
+        )
+        .await
+        .status,
+        403
+    );
+    route(
+        "POST",
+        "/pairing-code",
+        ResponseTemplate::new(200).set_body_json(json!({"code": "ABCD1234"})),
+    )
+    .await;
+    let r = app
+        .post(
+            &admin.token,
+            &format!("{W}/pairing-code"),
+            json!({"phone": "6281234567890"}),
+        )
+        .await;
+    assert_eq!(r.json()["code"], json!("ABCD1234"));
+    assert_eq!(sent("/pairing-code").await["phone"], json!("6281234567890"));
+
+    // The service's own refusals reach the admin (a 404 for an unknown session).
+    let r = app
+        .delete(&admin.token, &format!("{W}/sessions/nope"))
+        .await;
+    assert_eq!(r.status, 404);
+}

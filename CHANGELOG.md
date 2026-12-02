@@ -3,6 +3,15 @@
 All notable changes to Granary are listed here. Granary follows [Semantic Versioning](https://semver.org/): from
 1.0.0 on, every upgrade keeps your data (database changes always ship as migrations).
 
+## Unreleased
+
+### Added
+- **WhatsApp bridge.** A `whatsapp` service (`services/whatsapp`, whatsapp-web.js) now ships with Compose, so the
+  WhatsApp inbox, document sending and Nary's WhatsApp channel work out of the box. It holds several numbers;
+  admins pick the active one above the chat list in CRM → WhatsApp, add one (QR or an 8-character pairing code
+  typed on the phone), log one out or remove it. Only the active number runs a browser; the others wait on
+  standby with their login kept.
+
 ## 1.0.2 (2026-11-21)
 
 ### Added

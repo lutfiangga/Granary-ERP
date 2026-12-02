@@ -208,6 +208,25 @@ services:
     cpus: ${STT_CPUS:-1.5}
     mem_limit: 2g
 
+  # ─── WhatsApp bridge (whatsapp-web.js + Chromium) ───────────────────────────
+  # Several linked numbers (sessions), one active: pick it under CRM → WhatsApp. Logins live in the
+  # whatsapp_session volume; the WhatsApp Web shell cache in whatsapp_cache. Built locally (no prebuilt image).
+  whatsapp:
+    build:
+      context: ./services/whatsapp
+    restart: unless-stopped
+    environment:
+      - PORT=3001
+      - WHATSAPP_SERVICE_TOKEN=${WHATSAPP_SERVICE_TOKEN}
+      - BACKEND_URL=http://backend:8000
+      - WWEBJS_WEB_VERSION=${WWEBJS_WEB_VERSION:-}
+    volumes:
+      - whatsapp_session:/session
+      - whatsapp_cache:/whatsapp_cache
+    # No host port — backend reaches it at WHATSAPP_SERVICE_URL
+    shm_size: '256mb'
+    mem_limit: 1536m
+
   # ─── PDF Service (Rust + Chromium) ──────────────────────────────────────────
   # tini (the image entrypoint) reaps Chromium helpers.
   pdf:
@@ -318,4 +337,6 @@ volumes:
   redis_data:
   storage_data:
   stt_models:
+  whatsapp_session:
+  whatsapp_cache:
   signing_keys:

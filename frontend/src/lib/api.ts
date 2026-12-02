@@ -1118,6 +1118,13 @@ export const emailApi = {
 
 export const whatsappApi = {
   getStatus: () => api.get("/whatsapp/status"),
+  // Linked numbers (sessions); the inbox uses the active one. Admins only.
+  listSessions: () => api.get("/whatsapp/sessions"),
+  createSession: (id: string) => api.post("/whatsapp/sessions", { id }),
+  activateSession: (id: string) => api.post(`/whatsapp/sessions/${encodeURIComponent(id)}/activate`),
+  requestPairingCode: (phone: string) => api.post<{ code: string }>("/whatsapp/pairing-code", { phone }),
+  logoutSession: (id: string) => api.post(`/whatsapp/sessions/${encodeURIComponent(id)}/logout`),
+  deleteSession: (id: string) => api.delete(`/whatsapp/sessions/${encodeURIComponent(id)}`),
   getConversations: (limit = 50) => api.get("/whatsapp/conversations", { params: { limit } }),
   /** A page of messages, oldest first. `before` (unix seconds) pages back through history.
    *  Headers: `x-has-more` (older messages known) and `x-history-end` (ask the phone). */

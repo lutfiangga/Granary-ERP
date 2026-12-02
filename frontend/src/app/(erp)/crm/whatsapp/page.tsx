@@ -26,6 +26,8 @@ import {
   chatRetryDelay, failedChatList, staleChatList, type ChatListProblem,
 } from "./messages";
 import ChatListNotice from "./ChatListNotice";
+import SessionBar from "./SessionBar";
+import PairByPhone from "./PairByPhone";
 import { isSafeImageType, isSafeVideoType, safeObjectUrl, saveFile } from "@/lib/safeFile";
 import {
   Search, Send, RefreshCw, Wifi, WifiOff, QrCode,
@@ -52,6 +54,7 @@ interface WAStatus {
   name?: string;
   is_connected: boolean;
   qr_code?: string;
+  pairing_code?: string | null;
 }
 
 interface WaChat {
@@ -1190,6 +1193,18 @@ export default function WhatsAppPage() {
             </div>
           </div>
 
+          {/* WhatsApp number (admins pick, add, log out) */}
+          {isAdmin && (
+            <div className="mb-3">
+              <SessionBar onPair={() => setShowQr(true)} onChanged={() => {
+                // Another number is now active: its chats replace this one's.
+                setActiveChat(null);
+                setChats([]);
+                fetchStatus().then((s) => { if (s?.is_connected) loadChats(); });
+              }} />
+            </div>
+          )}
+
           {/* Search */}
           <Input type="search" autoComplete="off" data-1p-ignore data-lpignore="true" data-form-type="other"
             leading={Search} value={search} onChange={(e) => setSearch(e.target.value)}
@@ -1771,6 +1786,7 @@ export default function WhatsAppPage() {
                 ))}
               </div>
               <p className="text-xs text-fg-muted mt-4">The QR refreshes automatically about every 20 seconds</p>
+              <PairByPhone code={status.pairing_code} />
             </div>
           ) : (
             <div className="py-4">

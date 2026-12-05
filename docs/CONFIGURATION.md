@@ -176,8 +176,9 @@ and it posts messages and status back to the backend's WhatsApp webhook with the
 without one). Compose builds it from source on the first `docker compose up`.
 
 It can hold several numbers (sessions); one is active. The WhatsApp inbox (CRM → WhatsApp), document sending,
-and Nary's WhatsApp channel all use the active number, and only its messages reach the CRM. Admins manage the
-numbers from the picker above the chat list in CRM → WhatsApp: add one by name (it becomes active and
+and Nary's WhatsApp channel all use the active number, and only its messages reach the CRM. Users with WhatsApp
+access (and admins) manage the numbers from the picker above the chat list in CRM → WhatsApp: add one by name
+(it becomes active and
 shows its QR; "Link with phone number instead" gives an 8-character code to type on the phone), pick which
 one is active, log one out (it
 leaves the phone's Linked devices and can be scanned again), or remove one (logs it out and forgets it). Logins are kept in the `whatsapp_session` volume, so restarts need no new scan.

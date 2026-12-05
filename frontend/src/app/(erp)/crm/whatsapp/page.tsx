@@ -353,16 +353,26 @@ function pagingFrom(res: { headers?: Record<string, unknown> }, count: number) {
 
 export default function WhatsAppPage() {
   const { data: session } = useSession();
-  const isAdmin = (session?.user as { is_superadmin?: boolean; is_system_admin?: boolean })?.is_superadmin
-    || (session?.user as { is_superadmin?: boolean; is_system_admin?: boolean })?.is_system_admin;
   const accessToken = (session as { access_token?: string })?.access_token;
+  const perms = usePermissions();
+  const sessionUser = session?.user as { is_superadmin?: boolean; is_system_admin?: boolean } | undefined;
+  const isWaAdmin = perms.isAdmin || perms.holds("system:admin")
+    || !!sessionUser?.is_superadmin || !!sessionUser?.is_system_admin;
+  const canViewInbox = !!perms.isSuperadmin || !!sessionUser?.is_superadmin || perms.holds("crm:view_whatsapp");
+  // Anyone with WhatsApp access (or an admin) can pair, switch, add, log out and remove sessions.
+  const canManageSessions = isWaAdmin || canViewInbox;
+  const canManageSessionsRef = useRef(canManageSessions);
+  canManageSessionsRef.current = canManageSessions;
+  const canViewInboxRef = useRef(canViewInbox);
+  canViewInboxRef.current = canViewInbox;
 
   const [status, setStatus] = useState<WAStatus | null>(null);
   // The sign-off the server adds to everything this user sends (read-only here).
   const [signature, setSignature] = useState<{ signature: string; name: string } | null>(null);
   useEffect(() => {
+    if (!perms.loaded || !canViewInbox) return;
     whatsappApi.getSignature().then((r) => setSignature(r.data)).catch(() => setSignature(null));
-  }, []);
+  }, [perms.loaded, canViewInbox]);
   const [statusLoading, setStatusLoading] = useState(true);
   const [chats, setChats] = useState<WaChat[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -376,9 +386,8 @@ export default function WhatsAppPage() {
   const [activeChat, setActiveChat] = useState<WaChat | null>(null);
   // Phones show one pane at a time; the open chat lives in the URL so the phone Back button closes it.
   const [chatParam, setChatParam] = useUrlParam("chat");
-  const perms = usePermissions();
   // Hiding chats from the shared inbox is for the Owner (superadmin) and system admins only.
-  const canDelete = perms.isAdmin;
+  const canDelete = perms.isAdmin || !!sessionUser?.is_superadmin || !!sessionUser?.is_system_admin;
   const [confirmHide, setConfirmHide] = useState(false);
   const [hiding, setHiding] = useState(false);
   const [hideError, setHideError] = useState("");
@@ -478,16 +487,17 @@ export default function WhatsAppPage() {
   }, []);
 
   useEffect(() => {
+    if (!perms.loaded || !canManageSessions) return;
     fetchStatus().then((s) => {
-      if (s?.is_connected) {
+      if (s?.is_connected && canViewInboxRef.current) {
         loadChats();
       }
     });
-  }, [fetchStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [perms.loaded, canManageSessions, fetchStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Poll QR while not connected
   useEffect(() => {
-    if (status?.is_connected) {
+    if (!perms.loaded || !canManageSessions || status?.is_connected) {
       if (pollRef.current) clearInterval(pollRef.current);
       return;
     }
@@ -495,15 +505,15 @@ export default function WhatsAppPage() {
       const s = await fetchStatus();
       if (s?.is_connected) {
         clearInterval(pollRef.current!);
-        loadChats();
+        if (canViewInboxRef.current) loadChats();
       }
     }, 3000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [status?.is_connected, fetchStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [perms.loaded, canManageSessions, status?.is_connected, fetchStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── WebSocket ────────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!accessToken) return;
+    if (!accessToken || !perms.loaded || !canManageSessions) return;
 
     const wsBase = apiWsBase();
     // Stage 8: a single-use ticket opens the socket (no access token in the URL)
@@ -620,18 +630,20 @@ export default function WhatsAppPage() {
 
           if (event.type === "status_change") {
             fetchStatus().then((s) => {
-              if (s?.is_connected) loadChats();
+              if (s?.is_connected && canViewInboxRef.current) loadChats();
             });
           }
 
           if (event.type === "qr_update") {
-            setStatus((prev) => prev ? { ...prev, qr_code: event.qr, status: "waiting_for_qr", is_connected: false } : prev);
-            if (isAdmin) setShowQr(true);
+            setStatus((prev) => prev
+              ? { ...prev, qr_code: event.qr, status: "waiting_for_qr", is_connected: false }
+              : { qr_code: event.qr, status: "waiting_for_qr", is_connected: false });
+            if (canManageSessionsRef.current) setShowQr(true);
           }
         } catch { /* ignore parse errors */ }
       };
     });
-  }, [accessToken]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [accessToken, perms.loaded, canManageSessions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Auto-scroll ──────────────────────────────────────────────────────────────
   // Scroll only when the chat changes (jump instantly) or a genuinely new message
@@ -1157,6 +1169,15 @@ export default function WhatsAppPage() {
   const totalUnread = chats.reduce((s, c) => s + c.unreadCount, 0);
 
   // ─── Render ────────────────────────────────────────────────────────────────
+  if (perms.loaded && !canManageSessions) {
+    return (
+      <FullHeightPage className="bg-canvas">
+        <EmptyState className="flex-1" icon={MessageSquare} title="No access to the WhatsApp inbox"
+          description="Viewing the WhatsApp inbox needs the crm:view_whatsapp permission. Ask an admin if you need it." />
+      </FullHeightPage>
+    );
+  }
+
   return (
     <FullHeightPage className="bg-canvas">
 
@@ -1183,24 +1204,25 @@ export default function WhatsAppPage() {
                 icon={status?.is_connected ? Wifi : WifiOff}>
                 {statusLoading ? "Checking" : status?.is_connected ? "Live" : "Off"}
               </Pill>
-              {/* QR setup button (admins only) */}
-              {isAdmin && !status?.is_connected && (
+              {/* QR setup button */}
+              {canManageSessions && !status?.is_connected && (
                 <IconButton size="sm" icon={QrCode} label="Scan QR to connect" onClick={() => setShowQr(true)} />
               )}
               <IconButton size="sm" icon={RefreshCw} label="Refresh"
                 className={chatsLoading ? "[&_svg]:animate-spin" : undefined}
-                onClick={() => { fetchStatus(); loadChats(); }} />
+                onClick={() => { fetchStatus(); if (canViewInbox) loadChats(); }} />
             </div>
           </div>
 
-          {/* WhatsApp number (admins pick, add, log out) */}
-          {isAdmin && (
+          {/* WhatsApp number (pick, add, log out, remove) */}
+          {canManageSessions && (
             <div className="mb-3">
               <SessionBar onPair={() => setShowQr(true)} onChanged={() => {
                 // Another number is now active: its chats replace this one's.
-                setActiveChat(null);
+                closeChat();
+                msgCacheRef.current.clear();
                 setChats([]);
-                fetchStatus().then((s) => { if (s?.is_connected) loadChats(); });
+                fetchStatus().then((s) => { if (s?.is_connected && canViewInboxRef.current) loadChats(); });
               }} />
             </div>
           )}
@@ -1235,7 +1257,7 @@ export default function WhatsAppPage() {
         <div className="flex-1 overflow-y-auto pb-[var(--bulk-bar-h,0px)] md:pb-0">
           {!status?.is_connected && !statusLoading && (
             <EmptyState compact icon={WifiOff} title="WhatsApp not connected"
-              action={isAdmin ? (
+              action={canManageSessions ? (
                 <Button size="sm" variant="ghost" onClick={() => setShowQr(true)}>
                   <QrCode aria-hidden /> Scan QR to connect
                 </Button>
@@ -1348,11 +1370,13 @@ export default function WhatsAppPage() {
         <div className="hidden flex-1 flex-col items-center justify-center bg-canvas md:flex">
           <EmptyState icon={MessageSquare} title="WhatsApp inbox"
             description={status?.is_connected
-              ? "Select a conversation on the left to start messaging."
-              : isAdmin
+              ? canViewInbox
+                ? "Select a conversation on the left to start messaging."
+                : "WhatsApp is connected. Viewing conversations needs crm:view_whatsapp."
+              : canManageSessions
                 ? "WhatsApp is not connected. Use the QR button to link your account."
                 : "WhatsApp is not connected. Ask an admin to set it up."}
-            action={isAdmin && !status?.is_connected ? (
+            action={canManageSessions && !status?.is_connected ? (
               <Button variant="primary" onClick={() => setShowQr(true)}><QrCode aria-hidden /> Connect WhatsApp</Button>
             ) : undefined} />
         </div>
@@ -1758,7 +1782,7 @@ export default function WhatsAppPage() {
       </Dialog>
 
       {/* ── Connect (QR) ────────────────────────────────────────────────────── */}
-      <Dialog open={showQr && !!isAdmin} onOpenChange={setShowQr} title="Connect WhatsApp"
+      <Dialog open={showQr && canManageSessions} onOpenChange={setShowQr} title="Connect WhatsApp"
         description="Scan with your phone to link" size="sm">
         <div className="text-center">
           {status?.is_connected ? (
@@ -1787,6 +1811,11 @@ export default function WhatsAppPage() {
               </div>
               <p className="text-xs text-fg-muted mt-4">The QR refreshes automatically about every 20 seconds</p>
               <PairByPhone code={status.pairing_code} />
+            </div>
+          ) : status?.status === "no_session" ? (
+            <div className="py-4">
+              <p className="text-sm font-medium text-fg">No WhatsApp number added</p>
+              <p className="text-xs text-fg-muted mt-1">Click the + button above the search box to add a WhatsApp number first.</p>
             </div>
           ) : (
             <div className="py-4">

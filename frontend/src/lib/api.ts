@@ -1118,7 +1118,7 @@ export const emailApi = {
 
 export const whatsappApi = {
   getStatus: () => api.get("/whatsapp/status"),
-  // Linked numbers (sessions); the inbox uses the active one. Admins only.
+  // Linked numbers (sessions); the inbox uses the active one.
   listSessions: () => api.get("/whatsapp/sessions"),
   createSession: (id: string) => api.post("/whatsapp/sessions", { id }),
   activateSession: (id: string) => api.post(`/whatsapp/sessions/${encodeURIComponent(id)}/activate`),

@@ -149,15 +149,14 @@ Open **CRM > WhatsApp**. You need a connected WhatsApp bridge (see [Before you s
 
 ### Connect the company WhatsApp account
 
-Only the Owner and system admins see the QR code.
+Anyone with access to the WhatsApp inbox (`crm:view_whatsapp`), as well as the Owner and system admins, can
+view the pairing QR, link by phone number, and switch, add, log out or remove WhatsApp numbers.
 
 1. Click **Scan QR to connect** (or **Connect WhatsApp** in the empty pane).
 2. On the company phone, open WhatsApp, tap **Menu** or **Settings**, then **Linked Devices**, then
    **Link a Device**.
 3. Scan the QR on screen. It refreshes about every 20 seconds.
 4. When it says **Connected**, click **Done**.
-
-Other users see "WhatsApp is not connected. Ask an admin to set it up." until it is linked.
 
 ### Read and send
 
@@ -240,11 +239,11 @@ off.
 |---|---|
 | `crm:view_all` or `crm:view_own` | Read the CRM email inbox |
 | `crm:send_email` | Reply and send from the CRM inboxes, sync, load older mail from the server |
-| `crm:view_whatsapp` | Read the WhatsApp inbox |
+| `crm:view_whatsapp` | Read the WhatsApp inbox, pair/scan QR, and manage sessions |
 | `crm:send_whatsapp` | Send and schedule WhatsApp messages |
 | `crm:edit_contact` | Link a conversation to a contact |
 
-Deleting conversations and chats, and pairing WhatsApp, are for the Owner (superadmin) and system admins. Portal
+Deleting conversations and chats is for the Owner (superadmin) and system admins. Portal
 users (partners, vendors) never see the WhatsApp inbox.
 
 ---

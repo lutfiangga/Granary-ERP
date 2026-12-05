@@ -147,12 +147,14 @@ pub fn _require_send_access(user: &AuthUser) -> ApiResult<()> {
     Ok(())
 }
 
-/// `_is_wa_admin(user)`: only admins see the pairing QR.
+/// `_is_wa_admin(user)`: the Owner or a system admin (internal only).
 pub fn _is_wa_admin(user: &AuthUser) -> bool {
-    user.is_superadmin || user.is_system_admin
+    user.is_superadmin
+        || (user.portal_type == "internal"
+            && (user.is_system_admin || user.perms.contains("system:admin")))
 }
 
-/// `_require_status_access(user)`: wider than the inbox (admins link the account).
+/// `_require_status_access(user)`: status, pairing and session management (anyone with inbox access or admins).
 pub fn _require_status_access(user: &AuthUser) -> ApiResult<()> {
     if _is_wa_admin(user) {
         return Ok(());
@@ -179,8 +181,8 @@ fn _check_service_token(headers: &HeaderMap) -> ApiResult<()> {
 
 /// `_WaBroadcastManager.CHANNEL`.
 pub const CHANNEL: &str = "whatsapp:broadcast";
-/// `ADMIN_ONLY_TYPES`: events only admin sockets receive (the pairing QR).
-pub const ADMIN_ONLY_TYPES: &[&str] = &["qr_update"];
+/// `ADMIN_ONLY_TYPES`: events withheld from non-admin sockets (empty: anyone with inbox access may pair).
+pub const ADMIN_ONLY_TYPES: &[&str] = &[];
 
 async fn redis_conn() -> redis::RedisResult<redis::aio::ConnectionManager> {
     granary_core::redis_client::get_redis().conn().await
@@ -287,15 +289,16 @@ pub async fn whatsapp_ws(
         Ok(None) => return ws_refused(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    if _require_inbox_access(&user).is_err() {
+    if _require_status_access(&user).is_err() {
         return ws_refused();
     }
-    let is_admin = _is_wa_admin(&user);
-    ws.on_upgrade(move |socket| ws_session(socket, is_admin))
+    let can_read_inbox = _require_inbox_access(&user).is_ok();
+    ws.on_upgrade(move |socket| ws_session(socket, can_read_inbox))
 }
 
-/// One accepted socket: Redis broadcasts out (admin-only events filtered), `{"type":"ping"}` answered.
-async fn ws_session(mut socket: WebSocket, is_admin: bool) {
+/// One accepted socket: Redis broadcasts out (inbox messages withheld unless caller has inbox access),
+/// `{"type":"ping"}` answered.
+async fn ws_session(mut socket: WebSocket, can_read_inbox: bool) {
     let pubsub = async {
         let client = redis::Client::open(granary_core::config::settings().REDIS_URL.as_str())?;
         let mut ps = client.get_async_pubsub().await?;
@@ -350,14 +353,16 @@ async fn ws_session(mut socket: WebSocket, is_admin: bool) {
                     Ok(d) => d,
                     Err(_) => continue,
                 };
-                if !is_admin {
+                if !can_read_inbox {
                     match granary_core::validation::json_loads(data.as_bytes()) {
                         Ok(granary_core::validation::PyObj::Dict(d)) => {
                             let t = d.get("type").map(|t| t.to_json());
-                            if let Some(Value::String(t)) = &t {
-                                if ADMIN_ONLY_TYPES.contains(&t.as_str()) {
-                                    continue;
-                                }
+                            let allowed = matches!(
+                                t.as_ref().and_then(Value::as_str),
+                                Some("qr_update" | "status_change")
+                            );
+                            if !allowed {
+                                continue;
                             }
                         }
                         // json.loads(...).get raises AttributeError / ValueError: skipped.
@@ -721,7 +726,7 @@ fn wa_base() -> ApiResult<String> {
 
 // ─── Status & QR ─────────────────────────────────────────────────────────────
 
-/// `GET /status`: the connection state; the pairing QR for admins.
+/// `GET /status`: the connection state and pairing QR/code for users with WhatsApp access.
 pub async fn whatsapp_status(CurrentUser(user): CurrentUser) -> ApiResult<Response> {
     _require_status_access(&user)?;
     let base = wa_base()?;
@@ -774,21 +779,13 @@ pub async fn whatsapp_status(CurrentUser(user): CurrentUser) -> ApiResult<Respon
         "number": get_null(&data, "number"),
         "name": get_null(&data, "name"),
         "is_connected": data.get("status") == Some(&json!("ready")),
-        "qr_code": if _is_wa_admin(&user) { get_null(&data, "qr") } else { Value::Null },
-        "pairing_code": if _is_wa_admin(&user) { get_null(&data, "pairingCode") } else { Value::Null },
+        "qr_code": get_null(&data, "qr"),
+        "pairing_code": get_null(&data, "pairingCode"),
         "web_version": get_null(&data, "webVersion"),
     })))
 }
 
 // ─── Sessions (several linked numbers, one active) ──────────────────────────
-
-fn require_wa_admin(user: &AuthUser) -> ApiResult<()> {
-    if _is_wa_admin(user) {
-        Ok(())
-    } else {
-        Err(ApiError::http(403, "Only admins manage WhatsApp sessions"))
-    }
-}
 
 /// One session call to the service, its JSON answer passed through.
 async fn session_call(
@@ -827,7 +824,7 @@ pub async fn pairing_code(
     CurrentUser(user): CurrentUser,
     body: axum::body::Bytes,
 ) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     let payload = request_dict(&body)?;
     let phone = payload.get("phone").cloned().unwrap_or(Value::Null);
     session_call(
@@ -840,7 +837,7 @@ pub async fn pairing_code(
 
 /// `GET /sessions`: every linked number, its status and (while pairing) its QR.
 pub async fn list_sessions(CurrentUser(user): CurrentUser) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     session_call(reqwest::Method::GET, "/sessions", None).await
 }
 
@@ -849,7 +846,7 @@ pub async fn create_session(
     CurrentUser(user): CurrentUser,
     body: axum::body::Bytes,
 ) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     let payload = request_dict(&body)?;
     let id = payload.get("id").cloned().unwrap_or(Value::Null);
     session_call(reqwest::Method::POST, "/sessions", Some(&json!({"id": id}))).await
@@ -860,7 +857,7 @@ pub async fn activate_session(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     let out = session_call(
         reqwest::Method::POST,
         &format!(
@@ -879,7 +876,7 @@ pub async fn logout_session(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     let out = session_call(
         reqwest::Method::POST,
         &format!(
@@ -898,7 +895,7 @@ pub async fn delete_session(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
-    require_wa_admin(&user)?;
+    _require_status_access(&user)?;
     let out = session_call(
         reqwest::Method::DELETE,
         &format!(

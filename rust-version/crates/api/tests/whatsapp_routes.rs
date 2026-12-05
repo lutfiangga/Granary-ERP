@@ -499,11 +499,8 @@ async fn test_phone_read_status_and_ticks_reach_the_inbox() {
         .collect();
     assert_eq!(types, ["unread_count", "message_ack"]);
     assert!(cache_keys(&chat).await.is_empty()); // a tick change drops the chat's cached pages
-                                                 // The pairing QR stays admin-only.
-    assert_eq!(
-        granary_api::routers::whatsapp::ADMIN_ONLY_TYPES,
-        ["qr_update"]
-    );
+                                                 // Anyone with WhatsApp access may receive pairing QR updates.
+    assert!(granary_api::routers::whatsapp::ADMIN_ONLY_TYPES.is_empty());
 }
 
 #[tokio::test]
@@ -1655,27 +1652,124 @@ async fn test_an_excluded_staff_chat_heals_on_its_next_message_and_nary_answers(
 }
 
 #[tokio::test]
-async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
+async fn test_sessions_and_pairing_follow_whatsapp_access_and_drop_cached_pages() {
     let app = the_app();
     let _s = app.serial().await;
     reset_wa().await;
-    let reader = inbox_reader().await;
-    assert_eq!(
-        app.get(&reader.token, &format!("{W}/sessions"))
+
+    // Users without WhatsApp access (or portal users) cannot view status/QR or manage sessions.
+    let outsider = app.user_with(&["crm:view_own"]).await;
+    let partner = app
+        .make_user(
+            UserSpec::new()
+                .portal("partner")
+                .perms(&["crm:view_whatsapp"]),
+        )
+        .await;
+    for denied in [&outsider, &partner] {
+        assert_eq!(
+            app.get(&denied.token, &format!("{W}/status")).await.status,
+            403
+        );
+        assert_eq!(
+            app.get(&denied.token, &format!("{W}/sessions"))
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            app.post(
+                &denied.token,
+                &format!("{W}/sessions"),
+                json!({"id": "sales"})
+            )
             .await
             .status,
-        403
-    );
-    assert_eq!(
-        app.post(
+            403
+        );
+        assert_eq!(
+            app.post(
+                &denied.token,
+                &format!("{W}/sessions/sales/activate"),
+                json!({})
+            )
+            .await
+            .status,
+            403
+        );
+        assert_eq!(
+            app.post(
+                &denied.token,
+                &format!("{W}/sessions/sales/logout"),
+                json!({})
+            )
+            .await
+            .status,
+            403
+        );
+        assert_eq!(
+            app.delete(&denied.token, &format!("{W}/sessions/sales"))
+                .await
+                .status,
+            403
+        );
+        assert_eq!(
+            app.post(
+                &denied.token,
+                &format!("{W}/pairing-code"),
+                json!({"phone": "62811"})
+            )
+            .await
+            .status,
+            403
+        );
+    }
+
+    // Any internal user with WhatsApp access (not just superadmin/system_admin) gets QR/pairing_code
+    // and can list, add, switch, log out and delete sessions.
+    let reader = inbox_reader().await;
+    route(
+        "GET",
+        "/status",
+        ResponseTemplate::new(200).set_body_json(json!({
+            "status": "waiting_for_qr",
+            "qr": "data:image/png;base64,QRDATA",
+            "pairingCode": "1234ABCD",
+            "number": null,
+            "name": null,
+        })),
+    )
+    .await;
+    let st = app.get(&reader.token, &format!("{W}/status")).await;
+    assert_eq!(st.status, 200, "{}", st.text());
+    assert_eq!(st.json()["qr_code"], json!("data:image/png;base64,QRDATA"));
+    assert_eq!(st.json()["pairing_code"], json!("1234ABCD"));
+
+    route(
+        "GET",
+        "/sessions",
+        ResponseTemplate::new(200).set_body_json(json!([{"id": "default", "active": true}])),
+    )
+    .await;
+    let r = app.get(&reader.token, &format!("{W}/sessions")).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()[0]["id"], json!("default"));
+
+    route(
+        "POST",
+        "/sessions",
+        ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "active": false})),
+    )
+    .await;
+    let r = app
+        .post(
             &reader.token,
-            &format!("{W}/sessions/sales/activate"),
-            json!({})
+            &format!("{W}/sessions"),
+            json!({"id": "sales"}),
         )
-        .await
-        .status,
-        403
-    );
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["id"], json!("sales"));
 
     let chat = uniq_chat("62811");
     set_cache(
@@ -1691,10 +1785,9 @@ async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
         ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "active": true})),
     )
     .await;
-    let admin = sysadmin().await;
     let r = app
         .post(
-            &admin.token,
+            &reader.token,
             &format!("{W}/sessions/sales/activate"),
             json!({}),
         )
@@ -1706,16 +1799,6 @@ async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
         "the old number's pages are dropped"
     );
 
-    assert_eq!(
-        app.post(
-            &reader.token,
-            &format!("{W}/sessions/sales/logout"),
-            json!({})
-        )
-        .await
-        .status,
-        403
-    );
     route(
         "POST",
         "/sessions/sales/logout",
@@ -1724,7 +1807,7 @@ async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
     .await;
     let r = app
         .post(
-            &admin.token,
+            &reader.token,
             &format!("{W}/sessions/sales/logout"),
             json!({}),
         )
@@ -1732,16 +1815,6 @@ async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(r.json()["number"], Value::Null);
 
-    assert_eq!(
-        app.post(
-            &reader.token,
-            &format!("{W}/pairing-code"),
-            json!({"phone": "62811"})
-        )
-        .await
-        .status,
-        403
-    );
     route(
         "POST",
         "/pairing-code",
@@ -1750,17 +1823,35 @@ async fn test_sessions_are_admin_only_and_switching_drops_cached_pages() {
     .await;
     let r = app
         .post(
-            &admin.token,
+            &reader.token,
             &format!("{W}/pairing-code"),
             json!({"phone": "6281234567890"}),
         )
         .await;
+    assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(r.json()["code"], json!("ABCD1234"));
     assert_eq!(sent("/pairing-code").await["phone"], json!("6281234567890"));
 
-    // The service's own refusals reach the admin (a 404 for an unknown session).
+    route(
+        "DELETE",
+        "/sessions/sales",
+        ResponseTemplate::new(200).set_body_json(json!({"removed": "sales", "active": "default"})),
+    )
+    .await;
+    let r = app
+        .delete(&reader.token, &format!("{W}/sessions/sales"))
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(r.json()["removed"], json!("sales"));
+
+    // Admins (system_admin flag or system:admin permission) also manage sessions, and upstream
+    // refusals still reach them (a 404 for an unknown session).
+    let admin = sysadmin().await;
     let r = app
         .delete(&admin.token, &format!("{W}/sessions/nope"))
         .await;
     assert_eq!(r.status, 404);
+    let role_admin = app.user_with(&["system:admin"]).await;
+    let r = app.get(&role_admin.token, &format!("{W}/sessions")).await;
+    assert_eq!(r.status, 200, "{}", r.text());
 }

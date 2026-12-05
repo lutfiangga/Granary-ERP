@@ -33,7 +33,7 @@ function label(s: WaSession) {
 
 /**
  * The linked WhatsApp numbers above the chat list: pick the active one, add one (it becomes active and its QR
- * opens), log the active one out or remove it. Admins only.
+ * opens), log the active one out or remove it. Available to users with WhatsApp access or admins.
  */
 export default function SessionBar({ onChanged, onPair }: { onChanged: () => void; onPair: () => void }) {
   const [sessions, setSessions] = useState<WaSession[]>([]);

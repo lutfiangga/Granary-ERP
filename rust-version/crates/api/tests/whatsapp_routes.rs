@@ -1755,12 +1755,15 @@ async fn test_sessions_and_pairing_follow_whatsapp_access_and_drop_cached_pages(
     assert_eq!(r.status, 200, "{}", r.text());
     assert_eq!(r.json()[0]["id"], json!("default"));
 
-    route(
-        "POST",
-        "/sessions",
-        ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "active": false})),
-    )
-    .await;
+    // Exact `path("/sessions")` so the prefix matcher in `route()` does not shadow `/sessions/.../activate` or `/logout`.
+    Mock::given(method("POST"))
+        .and(path("/sessions"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": "sales", "active": false})),
+        )
+        .with_priority(1)
+        .mount(wa())
+        .await;
     let r = app
         .post(
             &reader.token,
